@@ -139,7 +139,7 @@ You MUST respond in a strict JSON format with no markdown wrappers (like \`\`\`j
 const setCorsHeaders = (res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-groq-key');
 };
 
 // ─── MongoDB Setup ────────────────────────────────────────────────────────────
@@ -158,11 +158,22 @@ const getMongoDB = async () => {
   return _mongoDb;
 };
 
-// Initialise connection at startup (non-blocking)
-getMongoDB().catch(err => console.error('❌ MongoDB connection failed:', err.message));
+// Initialise connection at startup when running as a standalone server (non-blocking)
+if (!process.env.VERCEL) {
+  getMongoDB().catch(err => console.error('❌ MongoDB connection failed:', err.message));
+}
 
-// Helper: read body as JSON
+// Helper: read body as JSON (supports both Vercel pre-parsed req.body and raw Node streams)
 const readBody = (req) => new Promise((resolve, reject) => {
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      try { resolve(JSON.parse(req.body || '{}')); }
+      catch { reject(new Error('Invalid JSON body')); }
+    } else {
+      resolve(req.body || {});
+    }
+    return;
+  }
   let body = '';
   req.on('data', c => { body += c.toString(); });
   req.on('end', () => {
@@ -263,8 +274,8 @@ const handleMongoRequest = async (req, res, pathname) => {
 };
 
 
-const server = http.createServer((req, res) => {
-  const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
+export const handleRequest = async (req, res) => {
+  const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = parsedUrl.pathname;
 
   // Handle preflight OPTIONS request
@@ -277,22 +288,15 @@ const server = http.createServer((req, res) => {
 
   // ── MongoDB CRUD API (/api/mongo/:collection[/:id]) ──────────────────────
   if (pathname.startsWith('/api/mongo/')) {
-    handleMongoRequest(req, res, pathname);
+    await handleMongoRequest(req, res, pathname);
     return;
   }
 
   // POST /api/analyze-prescription
   if (pathname === '/api/analyze-prescription' && req.method === 'POST') {
-    let body = '';
-    
-    req.on('data', chunk => {
-      body += chunk.toString();
-    });
-
-    req.on('end', async () => {
-      try {
-        const payload = JSON.parse(body);
-        const { drug, dosage, allergies, medications, treatments } = payload;
+    try {
+      const payload = await readBody(req);
+      const { drug, dosage, allergies, medications, treatments } = payload;
 
         if (!drug) {
           setCorsHeaders(res);
@@ -688,7 +692,6 @@ const server = http.createServer((req, res) => {
         res.writeHead(550, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Failed to process prescription analysis payload', details: err.message }));
       }
-    });
     return;
   }
   // ─── Offline Fallback Helper Engines ──────────────────────────────────────────
@@ -1072,11 +1075,11 @@ const server = http.createServer((req, res) => {
 
   // POST /api/ocr-document  — extract text from an uploaded medical image
   if (pathname === '/api/ocr-document' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => { body += chunk.toString(); });
-    req.on('end', async () => {
-      try {
-        const { imageBase64, mimeType, fileName } = JSON.parse(body);
+    let fileName = '';
+    try {
+      const parsedBody = await readBody(req);
+      const { imageBase64, mimeType } = parsedBody;
+      fileName = parsedBody.fileName || '';
         if (!imageBase64) {
           setCorsHeaders(res);
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1226,7 +1229,6 @@ CRITICAL RULES:
       } catch (err) {
         console.warn('OCR API call failed, running local document classification fallback:', err.message);
         try {
-          const { fileName } = JSON.parse(body);
           const ocrResult = runOcrFallback(fileName);
           const responsePayload = {
             isPrescription: ocrResult.isPrescription,
@@ -1244,19 +1246,15 @@ CRITICAL RULES:
           res.end(JSON.stringify({ error: 'OCR processing failed', details: err.message }));
         }
       }
-    });
     return;
   }
 
   // POST /api/format-prescription — structure raw OCR text into clean JSON
   if (pathname === '/api/format-prescription' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => { body += chunk.toString(); });
-    req.on('end', async () => {
-      let rawText = '';
-      try {
-        const parsed = JSON.parse(body);
-        rawText = parsed.rawText;
+    let rawText = '';
+    try {
+      const parsed = await readBody(req);
+      rawText = parsed.rawText;
         if (!rawText) {
           setCorsHeaders(res);
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1349,17 +1347,15 @@ Rules: Extract patientName, patientAge, and date directly from the document cont
           res.end(JSON.stringify({ error: 'Formatting failed', details: err.message }));
         }
       }
-    });
     return;
   }
 
   // POST /api/medicine-info — simple patient-friendly info about a medicine
   if (pathname === '/api/medicine-info' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => { body += chunk.toString(); });
-    req.on('end', async () => {
-      try {
-        const { medicineName } = JSON.parse(body);
+    let medicineName = '';
+    try {
+      const parsedBody = await readBody(req);
+      medicineName = parsedBody.medicineName || '';
         if (!medicineName) {
           setCorsHeaders(res);
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1436,66 +1432,56 @@ Important: Always provide accurate Tamil translations for every _ta field. Keep 
           res.end(JSON.stringify({ error: 'Failed to fetch medicine info', details: err.message }));
         }
       }
-    });
     return;
   }
   // POST /api/deploy-schema — deploy PostgreSQL relational tables to Supabase
   if (pathname === '/api/deploy-schema' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => { body += chunk.toString(); });
-    req.on('end', async () => {
-      let connStr = '';
-      let password = '';
-      try {
-        connStr = process.env.SUPABASE_DB_CONNECTION_STRING || '';
-        
-        if (body.trim()) {
-          try {
-            const parsed = JSON.parse(body);
-            if (parsed.password) password = parsed.password;
-          } catch (e) {}
-        }
-        
-        if (!password && process.env.VITE_SUPABASE_ANON_KEY && process.env.VITE_SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY') {
-          password = process.env.VITE_SUPABASE_ANON_KEY;
-        }
+    let connStr = '';
+    let password = '';
+    try {
+      connStr = process.env.SUPABASE_DB_CONNECTION_STRING || '';
+      const parsed = await readBody(req);
+      if (parsed && parsed.password) password = parsed.password;
 
-        if (connStr.includes('YOUR_DB_PASSWORD') && password) {
-          const encoded = encodeURIComponent(password);
-          connStr = connStr.replace('YOUR_DB_PASSWORD', encoded);
-        }
-
-        if (!connStr || connStr.includes('YOUR_DB_PASSWORD')) {
-          setCorsHeaders(res);
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Database password not configured in .env' }));
-          return;
-        }
-
-        const { Client } = pg;
-        const client = new Client({
-          connectionString: connStr,
-          ssl: { rejectUnauthorized: false }
-        });
-
-        await client.connect();
-        const schemaPath = path.join(__dirname, 'src/services/database/supabase_schema.sql');
-        const sql = fs.readFileSync(schemaPath, 'utf8');
-        await client.query(sql);
-        await client.end();
-
-        console.log('Supabase relational tables and policies deployed successfully via backend!');
-        setCorsHeaders(res);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, message: 'Schema tables and policies deployed successfully' }));
-      } catch (err) {
-        console.error('Failed to deploy schema via backend. Connection string (masked):', connStr.replace(password, '****'));
-        console.error('Full Error:', err);
-        setCorsHeaders(res);
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Failed to deploy schema', details: err ? (err.message || String(err)) : 'Unknown error' }));
+      if (!password && process.env.VITE_SUPABASE_ANON_KEY && process.env.VITE_SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY') {
+        password = process.env.VITE_SUPABASE_ANON_KEY;
       }
-    });
+
+      if (connStr.includes('YOUR_DB_PASSWORD') && password) {
+        const encoded = encodeURIComponent(password);
+        connStr = connStr.replace('YOUR_DB_PASSWORD', encoded);
+      }
+
+      if (!connStr || connStr.includes('YOUR_DB_PASSWORD')) {
+        setCorsHeaders(res);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Database password not configured in .env' }));
+        return;
+      }
+
+      const { Client } = pg;
+      const client = new Client({
+        connectionString: connStr,
+        ssl: { rejectUnauthorized: false }
+      });
+
+      await client.connect();
+      const schemaPath = path.join(__dirname, 'src/services/database/supabase_schema.sql');
+      const sql = fs.readFileSync(schemaPath, 'utf8');
+      await client.query(sql);
+      await client.end();
+
+      console.log('Supabase relational tables and policies deployed successfully via backend!');
+      setCorsHeaders(res);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true, message: 'Schema tables and policies deployed successfully' }));
+    } catch (err) {
+      console.error('Failed to deploy schema via backend. Connection string (masked):', connStr.replace(password, '****'));
+      console.error('Full Error:', err);
+      setCorsHeaders(res);
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Failed to deploy schema', details: err ? (err.message || String(err)) : 'Unknown error' }));
+    }
     return;
   }
   // GET /api/find-pooler — Scan all Supabase pooler regions to find the correct project region
@@ -1505,8 +1491,8 @@ Important: Always provide accurate Tamil translations for every _ta field. Keep 
       'us-west-2', 'us-east-2', 'ca-central-1', 'eu-west-1', 'eu-west-2',
       'eu-west-3', 'ap-northeast-1', 'ap-northeast-2', 'ap-southeast-2', 'sa-east-1'
     ];
-    const password = 'Kanish@1237689';
-    const projectRef = 'gueiqnmwrezlssstnrxl';
+    const password = process.env.SUPABASE_DB_PASSWORD || '';
+    const projectRef = process.env.SUPABASE_PROJECT_REF || 'gueiqnmwrezlssstnrxl';
 
     const tryConnect = (region) => {
       return new Promise((resolve) => {
@@ -1537,16 +1523,17 @@ Important: Always provide accurate Tamil translations for every _ta field. Keep 
       });
     };
 
-    Promise.all(regions.map(r => tryConnect(r))).then(results => {
+    try {
+      const results = await Promise.all(regions.map(r => tryConnect(r)));
       const found = results.find(r => r.success);
       setCorsHeaders(res);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ found: found || null, results }));
-    }).catch(err => {
+    } catch (err) {
       setCorsHeaders(res);
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: err.message }));
-    });
+    }
     return;
   }
 
@@ -1607,15 +1594,20 @@ Important: Always provide accurate Tamil translations for every _ta field. Keep 
     serveFile(filePath);
   }
 
-});
+};
 
-server.listen(PORT, () => {
-  const distExists = fs.existsSync(path.join(__dirname, 'dist'));
-  console.log(`\n🏥 MediGuard AI running at http://localhost:${PORT}`);
-  if (!distExists) {
-    console.log(`⚠️  No dist/ folder found. Run: npm run build`);
-  } else {
-    console.log(`✅  Serving frontend from dist/`);
-  }
-  console.log(`✅  API endpoints ready on port ${PORT}\n`);
-});
+export default handleRequest;
+
+if (!process.env.VERCEL) {
+  const server = http.createServer(handleRequest);
+  server.listen(PORT, () => {
+    const distExists = fs.existsSync(path.join(__dirname, 'dist'));
+    console.log(`\n🏥 MediGuard AI running at http://localhost:${PORT}`);
+    if (!distExists) {
+      console.log(`⚠️  No dist/ folder found. Run: npm run build`);
+    } else {
+      console.log(`✅  Serving frontend from dist/`);
+    }
+    console.log(`✅  API endpoints ready on port ${PORT}\n`);
+  });
+}

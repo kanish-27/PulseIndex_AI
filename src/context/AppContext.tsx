@@ -767,7 +767,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch patients from MongoDB on mount and refresh after any registration
   const fetchMongoPatients = async () => {
     try {
-      const res = await fetch('http://localhost:3001/api/mongo/users');
+      const res = await fetch('/api/mongo/users');
       if (!res.ok) return;
       const all: any[] = await res.json();
       const patients = all

@@ -4,7 +4,7 @@
  * Thin client that calls the backend MongoDB REST API at /api/mongo/*.
  * Replaces all Firebase Firestore and Supabase writes/reads in the app.
  * 
- * API Base: http://localhost:3001/api/mongo
+ * API Base: /api/mongo
  * Routes:
  *   GET    /api/mongo/:collection          → list all docs
  *   GET    /api/mongo/:collection/:id      → find one by id
@@ -12,7 +12,7 @@
  *   DELETE /api/mongo/:collection/:id      → delete by id
  */
 
-const API_BASE = 'http://localhost:3001/api/mongo';
+const API_BASE = '/api/mongo';
 
 export interface ServiceResponse<T = void> {
   success: boolean;
