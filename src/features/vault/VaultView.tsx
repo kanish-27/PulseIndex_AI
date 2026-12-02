@@ -52,7 +52,8 @@ export const VaultView: React.FC = () => {
     medicalDocuments,
     addMedicalDocument,
     deleteMedicalDocument,
-    uploadingFile
+    uploadingFile,
+    groqApiKey
   } = useApp();
 
   const currentProvider = user && user.role !== 'patient' && providers
@@ -862,8 +863,8 @@ Uploaded & Secured by MediGuard AI Vault.`;
         setClassificationStep('Classifying document type...');
         const response = await fetch('/api/ocr-document', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ imageBase64: base64, mimeType })
+          headers: { 'Content-Type': 'application/json', 'x-groq-key': groqApiKey },
+          body: JSON.stringify({ imageBase64: base64, mimeType, fileName })
         });
         
         if (response.ok) {
@@ -934,7 +935,7 @@ Uploaded & Secured by MediGuard AI Vault.`;
               setClassificationStep('Structuring clinical data...');
               const fmtRes = await fetch('/api/format-prescription', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'x-groq-key': groqApiKey },
                 body: JSON.stringify({ rawText })
               });
               if (fmtRes.ok) {
@@ -996,7 +997,7 @@ Uploaded & Secured by MediGuard AI Vault.`;
       try {
         const fmtRes = await fetch('/api/format-prescription', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-groq-key': groqApiKey },
           body: JSON.stringify({ rawText: rawExtractedText })
         });
         if (fmtRes.ok) {
@@ -2397,7 +2398,7 @@ Signature of Doctor: Dr. Sanjeev Saxena (Reg. No. 18819)`}
                                    try {
                                      const fmtRes = await fetch('/api/format-prescription', {
                                        method: 'POST',
-                                       headers: { 'Content-Type': 'application/json' },
+                                       headers: { 'Content-Type': 'application/json', 'x-groq-key': groqApiKey },
                                        body: JSON.stringify({ rawText: rawExtractedText.trim() })
                                      });
                                      if (fmtRes.ok) {

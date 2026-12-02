@@ -71,7 +71,7 @@ export const AuthPage: React.FC = () => {
     handlePresetLogin('biometric.key@mediguard.ai', 'hardware_bound_key');
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!regName || !regEmail || !regPassword || (regRole !== 'patient' && (!regInstitution || !regLogoText)) || (regRole === 'patient' && !regAadhaarId)) {
       setError('Please enter all registration details.');
@@ -81,11 +81,12 @@ export const AuthPage: React.FC = () => {
     setError('');
     setSuccessMessage('');
     setIsLoading(true);
-    setTimeout(() => {
+    
+    try {
       const cleanAadhaar = regAadhaarId.replace(/[\s-]/g, '');
       const formattedAadhaar = `${cleanAadhaar.substring(0, 4)}-${cleanAadhaar.substring(4, 8)}-${cleanAadhaar.substring(8, 12)}`;
 
-      registerUser({
+      const regRes = await registerUser({
         name: regName,
         email: regEmail,
         password: regPassword,
@@ -101,19 +102,27 @@ export const AuthPage: React.FC = () => {
       });
       
       setIsLoading(false);
-      setSuccessMessage('Registration successful! You can now sign in using your credentials.');
       
-      setEmail(regEmail);
-      setPassword(regPassword);
-      setAuthTab('login');
-      
-      setRegName('');
-      setRegEmail('');
-      setRegPassword('');
-      setRegAadhaarId('');
-      setRegInstitution('');
-      setRegLogoText('');
-    }, 800);
+      if (regRes.success) {
+        setSuccessMessage('Registration successful! You can now sign in using your credentials.');
+        
+        setEmail(regEmail);
+        setPassword(regPassword);
+        setAuthTab('login');
+        
+        setRegName('');
+        setRegEmail('');
+        setRegPassword('');
+        setRegAadhaarId('');
+        setRegInstitution('');
+        setRegLogoText('');
+      } else {
+        setError(regRes.error || 'Registration failed.');
+      }
+    } catch (err: any) {
+      setIsLoading(false);
+      setError(err.message || 'An error occurred during registration.');
+    }
   };
 
   return (

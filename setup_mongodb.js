@@ -1,6 +1,10 @@
 import { MongoClient } from 'mongodb';
 
-const MONGO_URI = 'mongodb://localhost:27017/';
+try {
+  process.loadEnvFile();
+} catch (err) {}
+
+const MONGO_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/';
 const DB_NAME = 'mediguardai';
 
 const run = async () => {

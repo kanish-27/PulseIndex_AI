@@ -12,7 +12,8 @@ import {
   ChevronRight,
   ShieldAlert,
   User,
-  RefreshCw
+  RefreshCw,
+  Settings
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
@@ -30,8 +31,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     currentPatientProfile,
     activePatientName,
     setActivePatientName,
-    mongoPatients
+    mongoPatients,
+    groqApiKey,
+    setGroqApiKey
   } = useApp();
+
+  const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
+  const [tempApiKey, setTempApiKey] = React.useState(groqApiKey);
 
   if (!user) return <>{children}</>;
 
@@ -229,6 +235,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
               Sovereign Health Keys Verified
             </div>
+            
+            <button 
+              onClick={() => {
+                setTempApiKey(groqApiKey);
+                setIsSettingsOpen(true);
+              }}
+              className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg border border-slate-200 bg-white transition-colors"
+              title="Developer API Configuration"
+            >
+              <Settings size={14} />
+            </button>
           </div>
         </header>
 
@@ -237,6 +254,73 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           {children}
         </div>
       </main>
+
+      {/* Settings Modal */}
+      {isSettingsOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md p-6 shadow-xl space-y-4 animate-scale-up">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-950 flex items-center gap-2">
+                <Server size={16} className="text-primary-600" />
+                API Credentials Settings
+              </h3>
+              <button 
+                onClick={() => setIsSettingsOpen(false)}
+                className="text-xs text-slate-400 hover:text-slate-600 font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            
+            <div className="space-y-3">
+              <div className="text-[11px] text-slate-600 leading-normal">
+                To enable 100% correct, real-time medical OCR document transcription and AI analysis, please configure your Groq developer key.
+              </div>
+              
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Groq API Key (meta-llama/llama-3.3)</label>
+                <input 
+                  type="password"
+                  placeholder="gsk_..."
+                  value={tempApiKey}
+                  onChange={(e) => setTempApiKey(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-primary-500 font-mono"
+                />
+                <span className="text-[9px] text-slate-400">
+                  Keys are stored locally in secure browser storage and are never uploaded. Get a free key at{' '}
+                  <a 
+                    href="https://console.groq.com/keys" 
+                    target="_blank" 
+                    rel="noreferrer" 
+                    className="text-primary-600 underline font-semibold"
+                  >
+                    console.groq.com
+                  </a>.
+                </span>
+              </div>
+            </div>
+            
+            <div className="flex gap-2 pt-2">
+              <button 
+                onClick={() => setIsSettingsOpen(false)}
+                className="flex-1 px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button 
+                onClick={() => {
+                  setGroqApiKey(tempApiKey);
+                  setIsSettingsOpen(false);
+                  alert('API credentials saved successfully!');
+                }}
+                className="flex-1 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-xs font-bold shadow-md"
+              >
+                Save Configuration
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

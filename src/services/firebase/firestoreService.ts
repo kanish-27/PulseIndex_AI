@@ -12,7 +12,7 @@ import {
   orderBy
 } from 'firebase/firestore';
 import type { Unsubscribe } from 'firebase/firestore';
-import { db } from '../../utils/firebase';
+import { db, isInitialized } from '../../utils/firebase';
 import type { ServiceResponse } from './authService';
 import type { 
   HealthRecord, 
@@ -37,6 +37,9 @@ export const createDocWithId = async <T extends object>(
   docId: string, 
   data: T
 ): Promise<ServiceResponse<T & { id: string }>> => {
+  if (!isInitialized) {
+    return { success: true, data: { id: docId, ...data } };
+  }
   try {
     if (!colName || !docId) {
       return { success: false, error: 'Collection name and document ID are required.' };
@@ -62,6 +65,9 @@ export const createDocAutoId = async <T extends object>(
   colName: string, 
   data: T
 ): Promise<ServiceResponse<T & { id: string }>> => {
+  if (!isInitialized) {
+    return { success: true, data: { id: 'mock-id-' + Math.random(), ...data } };
+  }
   try {
     if (!colName) {
       return { success: false, error: 'Collection name is required.' };
@@ -87,6 +93,9 @@ export const readDoc = async <T>(
   colName: string, 
   docId: string
 ): Promise<ServiceResponse<T | null>> => {
+  if (!isInitialized) {
+    return { success: true, data: null };
+  }
   try {
     if (!colName || !docId) {
       return { success: false, error: 'Collection name and document ID are required.' };
@@ -111,6 +120,9 @@ export const updateDocFields = async <T extends object>(
   docId: string, 
   updatedData: Partial<T>
 ): Promise<ServiceResponse<void>> => {
+  if (!isInitialized) {
+    return { success: true };
+  }
   try {
     if (!colName || !docId) {
       return { success: false, error: 'Collection name and document ID are required.' };
@@ -135,6 +147,9 @@ export const deleteDocById = async (
   colName: string, 
   docId: string
 ): Promise<ServiceResponse<void>> => {
+  if (!isInitialized) {
+    return { success: true };
+  }
   try {
     if (!colName || !docId) {
       return { success: false, error: 'Collection name and document ID are required.' };
@@ -157,6 +172,9 @@ export const subscribeToCollection = <T extends { id: string | number }>(
   orderDir: 'asc' | 'desc',
   callback: (items: T[]) => void
 ): Unsubscribe => {
+  if (!isInitialized) {
+    return () => {};
+  }
   const colRef = collection(db, colName);
   const q = query(colRef, orderBy(orderByField, orderDir));
   
@@ -198,6 +216,9 @@ export const savePatientProfile = async (name: string, profile: PatientProfile):
 };
 
 export const subscribeToPatientProfiles = (callback: (profiles: Record<string, PatientProfile>) => void): Unsubscribe => {
+  if (!isInitialized) {
+    return () => {};
+  }
   const colRef = collection(db, 'patient_profiles');
   return onSnapshot(colRef, (snapshot) => {
     const profiles: Record<string, PatientProfile> = {};
@@ -251,6 +272,9 @@ export const saveProviderConsent = async (provider: ProviderConsent): Promise<Se
 };
 
 export const subscribeToProviderConsents = (callback: (providers: ProviderConsent[]) => void): Unsubscribe => {
+  if (!isInitialized) {
+    return () => {};
+  }
   const colRef = collection(db, 'provider_consents');
   return onSnapshot(colRef, (snapshot) => {
     const list: ProviderConsent[] = [];
@@ -275,6 +299,9 @@ export const deleteAccessRequest = async (id: string): Promise<ServiceResponse<v
 };
 
 export const subscribeToAccessRequests = (callback: (requests: AccessRequest[]) => void): Unsubscribe => {
+  if (!isInitialized) {
+    return () => {};
+  }
   const colRef = collection(db, 'pending_requests');
   return onSnapshot(colRef, (snapshot) => {
     const list: AccessRequest[] = [];
@@ -295,6 +322,9 @@ export const saveEmergencyContact = async (contact: EmergencyContact): Promise<S
 };
 
 export const subscribeToEmergencyContacts = (callback: (contacts: EmergencyContact[]) => void): Unsubscribe => {
+  if (!isInitialized) {
+    return () => {};
+  }
   const colRef = collection(db, 'emergency_contacts');
   return onSnapshot(colRef, (snapshot) => {
     const list: EmergencyContact[] = [];

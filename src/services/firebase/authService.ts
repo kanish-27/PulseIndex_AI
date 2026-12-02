@@ -5,7 +5,7 @@ import {
   onAuthStateChanged
 } from 'firebase/auth';
 import type { User, Unsubscribe } from 'firebase/auth';
-import { auth } from '../../utils/firebase';
+import { auth, isInitialized } from '../../utils/firebase';
 
 export interface ServiceResponse<T> {
   success: boolean;
@@ -25,6 +25,16 @@ const getDeterministicPassword = (email: string): string => {
 export const loginWithEmail = async (email: string): Promise<ServiceResponse<User>> => {
   if (!email || !email.includes('@')) {
     return { success: false, error: 'Please enter a valid email address.' };
+  }
+
+  if (!isInitialized) {
+    console.log('Firebase auth offline mode: simulating login/registration for', email);
+    const mockUser = {
+      email,
+      uid: `mock-uid-${email.replace(/[^a-zA-Z0-9]/g, '')}`,
+      emailVerified: true
+    } as unknown as User;
+    return { success: true, data: mockUser };
   }
 
   const password = getDeterministicPassword(email);
@@ -73,6 +83,9 @@ export const loginWithEmail = async (email: string): Promise<ServiceResponse<Use
  * Signs out the current user.
  */
 export const logoutUser = async (): Promise<ServiceResponse<void>> => {
+  if (!isInitialized) {
+    return { success: true };
+  }
   try {
     await signOut(auth);
     return { success: true };
@@ -86,6 +99,7 @@ export const logoutUser = async (): Promise<ServiceResponse<void>> => {
  * Returns the currently authenticated Firebase user, if any.
  */
 export const getCurrentUser = (): User | null => {
+  if (!isInitialized) return null;
   return auth.currentUser;
 };
 
@@ -93,5 +107,10 @@ export const getCurrentUser = (): User | null => {
  * Subscribes to authentication state changes.
  */
 export const onAuthStateChangedListener = (callback: (user: User | null) => void): Unsubscribe => {
+  if (!isInitialized) {
+    // Fire callback with null immediately to allow standard initialization in Sandbox mode
+    setTimeout(() => callback(null), 0);
+    return () => {};
+  }
   return onAuthStateChanged(auth, callback);
 };

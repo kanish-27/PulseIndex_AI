@@ -72,7 +72,8 @@ export const GuardianView: React.FC = () => {
     requestAccess,
     triggerBreakGlass,
     currentPatientProfile,
-    updatePatientProfile
+    updatePatientProfile,
+    groqApiKey
   } = useApp();
   
   // Custom interactive states for Patient Overview
@@ -335,7 +336,7 @@ export const GuardianView: React.FC = () => {
     try {
       const res = await fetch('/api/medicine-info', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-groq-key': groqApiKey },
         body: JSON.stringify({ medicineName: cleanName })
       });
       if (res.ok) {
@@ -370,7 +371,7 @@ export const GuardianView: React.FC = () => {
     try {
       const res = await fetch('/api/analyze-prescription', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-groq-key': groqApiKey },
         body: JSON.stringify({
           drug: targetDrug,
           dosage: targetDosage,

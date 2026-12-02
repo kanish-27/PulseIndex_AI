@@ -15,21 +15,35 @@ const firebaseConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
 };
 
-// Guard against duplicate initialization in hot-reload environments
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+let app: any = null;
+let db: any = null;
+let auth: any = null;
+let storage: any = null;
+let analytics: Analytics | null = null;
+let isInitialized = false;
 
-export const db = getFirestore(app);
-export const auth = getAuth(app);
-export const storage = getStorage(app);
+try {
+  const apiKey = firebaseConfig.apiKey;
+  if (!apiKey || apiKey === 'YOUR_FIREBASE_API_KEY' || apiKey.startsWith('your_')) {
+    throw new Error('Firebase API key is not configured or is a placeholder.');
+  }
 
-// Initialize analytics conditionally (only in browser and if supported)
-export let analytics: Analytics | null = null;
-if (typeof window !== 'undefined') {
-  isSupported().then((supported) => {
-    if (supported) {
-      analytics = getAnalytics(app);
-    }
-  });
+  app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+  db = getFirestore(app);
+  auth = getAuth(app);
+  storage = getStorage(app);
+  isInitialized = true;
+
+  if (typeof window !== 'undefined') {
+    isSupported().then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+      }
+    });
+  }
+} catch (e) {
+  console.warn("⚠️ Firebase Initialization bypassed/failed. App will run in local/offline MongoDB mode.", e);
 }
 
+export { db, auth, storage, analytics, isInitialized };
 export default app;

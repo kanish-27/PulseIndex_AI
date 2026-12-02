@@ -4,7 +4,7 @@ import {
   getDownloadURL, 
   deleteObject 
 } from 'firebase/storage';
-import { storage } from '../../utils/firebase';
+import { storage, isInitialized } from '../../utils/firebase';
 import type { ServiceResponse } from './authService';
 
 /**
@@ -19,6 +19,19 @@ export const uploadFile = async (
       return { success: false, error: 'No file provided for upload.' };
     }
     
+    if (!isInitialized) {
+      console.log('Firebase Storage offline mode: simulating file upload');
+      // Create local object URL so client can preview it offline
+      const mockUrl = URL.createObjectURL(file);
+      return {
+        success: true,
+        data: {
+          downloadUrl: mockUrl,
+          fullPath: path
+        }
+      };
+    }
+
     // Create reference
     const storageRef = ref(storage, path);
     
@@ -50,6 +63,11 @@ export const deleteFile = async (fullPath: string): Promise<ServiceResponse<void
       return { success: false, error: 'No storage path provided for deletion.' };
     }
     
+    if (!isInitialized) {
+      console.log('Firebase Storage offline mode: simulating file deletion for path:', fullPath);
+      return { success: true };
+    }
+
     const storageRef = ref(storage, fullPath);
     await deleteObject(storageRef);
     
@@ -69,6 +87,10 @@ export const getFileDownloadUrl = async (fullPath: string): Promise<ServiceRespo
       return { success: false, error: 'No storage path provided.' };
     }
     
+    if (!isInitialized) {
+      return { success: true, data: '' };
+    }
+
     const storageRef = ref(storage, fullPath);
     const url = await getDownloadURL(storageRef);
     

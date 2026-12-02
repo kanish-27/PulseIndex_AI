@@ -4,6 +4,7 @@ import {
   logoutUser, 
   onAuthStateChangedListener 
 } from '../services/firebase/authService';
+import { isInitialized } from '../utils/firebase';
 import { 
   uploadFile,
   deleteFile
@@ -281,7 +282,7 @@ interface AppContextType {
   requestAccess: (permission: 'read' | 'write') => void;
   registeredUsers: RegisteredUser[];
   mongoPatients: RegisteredUser[];
-  registerUser: (user: RegisteredUser) => void;
+  registerUser: (user: RegisteredUser) => Promise<{ success: boolean; error?: string }>;
   resetApplication: () => void;
   
   // Patient Profiles state
@@ -376,6 +377,8 @@ interface AppContextType {
     created_at?: string;
   }>;
   revokeConsent: (consentId: string) => Promise<void>;
+  groqApiKey: string;
+  setGroqApiKey: (key: string) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -750,6 +753,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Medical Documents
   const [medicalDocuments, setMedicalDocuments] = useState<MedicalDocument[]>(() => loadLocalData('mediguard_medical_documents', []));
+
+  // Groq API Key
+  const [groqApiKey, setGroqApiKeyInternal] = useState<string>(() => localStorage.getItem('mediguard_groq_api_key') || '');
+  const setGroqApiKey = (key: string) => {
+    setGroqApiKeyInternal(key);
+    localStorage.setItem('mediguard_groq_api_key', key);
+  };
 
   // MongoDB-sourced patient list (doctor panel dropdown — only real DB patients)
   const [mongoPatients, setMongoPatients] = useState<RegisteredUser[]>([]);
@@ -1189,57 +1199,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Real-time synchronization & initialization from MongoDB
   useEffect(() => {
-    // 1. Auth Listener (always active)
-    const unsubAuth = onAuthStateChangedListener(async (firebaseUser) => {
-      if (firebaseUser) {
-        const emailLower = firebaseUser.email!.toLowerCase();
+    // Shared helper to load all data from MongoDB
+    const loadAllFromMongo = async (emailToUse: string | null) => {
+      try {
+        console.log('🔄 Loading all data from MongoDB...');
+        const dbUsers = await mongoGetUsers<any>();
+        
+        // Deduplicate by email and name
+        const corrected = dbUsers.map((u: any) => ({
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          institution: u.institution,
+          providerId: u.providerId,
+          logoText: u.logoText,
+          providerType: u.providerType,
+          aadhaarId: u.aadhaarId || u.aadhaar_id,
+          password: u.password
+        }));
+        
+        const dedupedByEmail = Array.from(
+          corrected.reduce((map: Map<string, RegisteredUser>, u: RegisteredUser) => {
+            map.set(u.email.toLowerCase(), u);
+            return map;
+          }, new Map<string, RegisteredUser>()).values()
+        );
 
-        // Load everything from MongoDB
-        try {
-          const dbUsers = await mongoGetUsers<any>();
-          
-          // Deduplicate by email and name
-          const corrected = dbUsers.map((u: any) => ({
-            name: u.name,
-            email: u.email,
-            role: u.role,
-            institution: u.institution,
-            providerId: u.providerId,
-            logoText: u.logoText,
-            providerType: u.providerType,
-            aadhaarId: u.aadhaarId || u.aadhaar_id,
-            password: u.password
-          }));
-          
-          const dedupedByEmail = Array.from(
-            corrected.reduce((map: Map<string, RegisteredUser>, u: RegisteredUser) => {
-              map.set(u.email.toLowerCase(), u);
-              return map;
-            }, new Map<string, RegisteredUser>()).values()
-          );
+        const seenNames = new Set<string>();
+        const deduped = dedupedByEmail.filter((u: RegisteredUser) => {
+          if (u.role !== 'patient') return true;
+          const key = u.name.trim().toLowerCase();
+          if (seenNames.has(key)) return false;
+          seenNames.add(key);
+          return true;
+        });
 
-          const seenNames = new Set<string>();
-          const deduped = dedupedByEmail.filter((u: RegisteredUser) => {
-            if (u.role !== 'patient') return true;
-            const key = u.name.trim().toLowerCase();
-            if (seenNames.has(key)) return false;
-            seenNames.add(key);
-            return true;
+        setRegisteredUsers(deduped);
+        const patients = deduped.filter(u => u.role === 'patient');
+        if (patients.length > 0) {
+          setMongoPatients(patients);
+          setActivePatientName(prev => {
+            const exists = patients.some(p => p.name === prev);
+            if (!exists || prev === 'Jonathan Vance') {
+              return patients[0].name;
+            }
+            return prev;
           });
-
-          setRegisteredUsers(deduped);
-          const patients = deduped.filter(u => u.role === 'patient');
-          if (patients.length > 0) {
-            setMongoPatients(patients);
-            setActivePatientName(prev => {
-              const exists = patients.some(p => p.name === prev);
-              if (!exists || prev === 'Jonathan Vance') {
-                return patients[0].name;
-              }
-              return prev;
-            });
-          }
-          
+        }
+        
+        if (emailToUse) {
+          const emailLower = emailToUse.toLowerCase();
           const foundRegUser = deduped.find((u: any) => u.email.toLowerCase() === emailLower);
           
           const applyDemoOverrides = (base: any) => {
@@ -1264,82 +1273,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               logoText: foundRegUser.logoText,
               providerType: foundRegUser.providerType
             }));
-          } else {
-            setUser(applyDemoOverrides({
-              name: deriveNameFromEmail(firebaseUser.email!),
-              email: firebaseUser.email!,
-              mfaEnabled: true,
-              role: 'patient',
-            }));
           }
-
-          // Fetch other data from MongoDB
-          const dbProfiles = await mongoGetPatientProfiles<any>();
-          const profilesMap: Record<string, PatientProfile> = {};
-          dbProfiles.forEach((p: any) => {
-            const name = p.patient_name || p.patientName || p.name;
-            if (name) {
-              profilesMap[name] = {
-                name,
-                patientUid: p.patientUid || p.patient_uid || '',
-                aadhaarId: p.aadhaarId || p.aadhaar_id || '',
-                gender: p.gender || 'Male',
-                age: Number(p.age) || 30,
-                allergies: p.allergies || '',
-                conditions: p.conditions || '',
-                prescriptions: p.prescriptions || '',
-                preferredDoctorName: p.preferredDoctorName || p.preferred_doctor_name || '',
-                preferredHospitalName: p.preferredHospitalName || p.preferred_hospital_name || '',
-                bloodGroup: p.bloodGroup || p.blood_group || '',
-                riskIndicators: p.riskIndicators || p.risk_indicators || { overallIndex: 82, cardiovascular: 18, metabolic: 42, immunological: 25 }
-              };
-            }
-          });
-          setPatientProfiles(prev => ({ ...prev, ...profilesMap }));
-
-          const dbRecords = await mongoGetHealthRecords<HealthRecord>();
-          if (dbRecords.length > 0) {
-            setRecords(dbRecords);
-          }
-
-          const dbDocs = await mongoGetMedicalDocuments<MedicalDocument>();
-          if (dbDocs.length > 0) {
-            setMedicalDocuments(dbDocs);
-          }
-
-          const dbProviders = await mongoGetProviderConsents<ProviderConsent>();
-          if (dbProviders.length > 0) {
-            setProviders(dbProviders);
-          }
-
-          const dbAuditLogs = await mongoGetBlockchainAuditLogs<AuditLog>();
-          if (dbAuditLogs.length > 0) {
-            setAuditLogs(dbAuditLogs);
-          }
-
-          const dbSigs = await mongoGetConsentSignatures<ConsentSignature>();
-          if (dbSigs.length > 0) {
-            setSignatures(dbSigs);
-          }
-
-          const dbConsentAudits = await mongoGetConsentAuditLogs<ConsentAuditLog>();
-          if (dbConsentAudits.length > 0) {
-            setConsentAuditLogs(dbConsentAudits);
-          }
-
-          const dbContacts = await mongoGetEmergencyContacts<EmergencyContact>();
-          if (dbContacts.length > 0) {
-            setEmergencyContacts(dbContacts);
-          }
-
-          const dbRequests = await mongoGetAccessRequests<AccessRequest>();
-          if (dbRequests.length > 0) {
-            setPendingRequests(dbRequests);
-          }
-
-        } catch (e) {
-          console.warn('Error loading auth/data from MongoDB:', e);
         }
+
+        // Fetch other data from MongoDB
+        const dbProfiles = await mongoGetPatientProfiles<any>();
+        const profilesMap: Record<string, PatientProfile> = {};
+        dbProfiles.forEach((p: any) => {
+          const name = p.patient_name || p.patientName || p.name;
+          if (name) {
+            profilesMap[name] = {
+              name,
+              patientUid: p.patientUid || p.patient_uid || '',
+              aadhaarId: p.aadhaarId || p.aadhaar_id || '',
+              gender: p.gender || 'Male',
+              age: Number(p.age) || 30,
+              allergies: p.allergies || '',
+              conditions: p.conditions || '',
+              prescriptions: p.prescriptions || '',
+              preferredDoctorName: p.preferredDoctorName || p.preferred_doctor_name || '',
+              preferredHospitalName: p.preferredHospitalName || p.preferred_hospital_name || '',
+              bloodGroup: p.bloodGroup || p.blood_group || '',
+              riskIndicators: p.riskIndicators || p.risk_indicators || { overallIndex: 82, cardiovascular: 18, metabolic: 42, immunological: 25 }
+            };
+          }
+        });
+        setPatientProfiles(prev => ({ ...prev, ...profilesMap }));
+
+        const dbRecords = await mongoGetHealthRecords<HealthRecord>();
+        if (dbRecords.length > 0) {
+          setRecords(dbRecords);
+        }
+
+        const dbDocs = await mongoGetMedicalDocuments<MedicalDocument>();
+        if (dbDocs.length > 0) {
+          setMedicalDocuments(dbDocs);
+        }
+
+        const dbProviders = await mongoGetProviderConsents<ProviderConsent>();
+        if (dbProviders.length > 0) {
+          setProviders(dbProviders);
+        }
+
+        const dbAuditLogs = await mongoGetBlockchainAuditLogs<AuditLog>();
+        if (dbAuditLogs.length > 0) {
+          setAuditLogs(dbAuditLogs);
+        }
+
+        const dbSigs = await mongoGetConsentSignatures<ConsentSignature>();
+        if (dbSigs.length > 0) {
+          setSignatures(dbSigs);
+        }
+
+        const dbConsentAudits = await mongoGetConsentAuditLogs<ConsentAuditLog>();
+        if (dbConsentAudits.length > 0) {
+          setConsentAuditLogs(dbConsentAudits);
+        }
+
+        const dbContacts = await mongoGetEmergencyContacts<EmergencyContact>();
+        if (dbContacts.length > 0) {
+          setEmergencyContacts(dbContacts);
+        }
+
+        const dbRequests = await mongoGetAccessRequests<AccessRequest>();
+        if (dbRequests.length > 0) {
+          setPendingRequests(dbRequests);
+        }
+
+      } catch (e) {
+        console.warn('Error loading auth/data from MongoDB:', e);
+      }
+    };
+
+    if (!isInitialized) {
+      // In offline / local sandbox mode: load users/profiles/data from MongoDB immediately on mount
+      // and keep the current logged-in user from localStorage if there is one
+      const storedActiveUser = loadLocalData('mediguard_active_user', null);
+      loadAllFromMongo(storedActiveUser?.email || null);
+      return;
+    }
+
+    // 1. Auth Listener (always active when Firebase is initialized)
+    const unsubAuth = onAuthStateChangedListener(async (firebaseUser) => {
+      if (firebaseUser) {
+        loadAllFromMongo(firebaseUser.email);
       } else {
         setUser(null);
       }
@@ -1532,14 +1549,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const registerUser = async (newUser: RegisteredUser) => {
+  const registerUser = async (newUser: RegisteredUser): Promise<{ success: boolean; error?: string }> => {
     // Prevent duplicate registrations — check by email (case-insensitive)
     const emailExists = registeredUsers.some(
       u => u.email.toLowerCase() === newUser.email.toLowerCase()
     );
     if (emailExists) {
       console.warn('User already registered with this email:', newUser.email);
-      return;
+      return { success: false, error: 'User is already registered with this email address.' };
     }
     // For patients: also prevent duplicate by name (same name = same person)
     if (newUser.role === 'patient') {
@@ -1548,7 +1565,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       if (nameExists) {
         console.warn('Patient already registered with this name:', newUser.name);
-        return;
+        return { success: false, error: `A patient profile with the name "${newUser.name}" already exists. Please log in or use a different name.` };
       }
     }
     const updatedUsers = [...registeredUsers, newUser];
@@ -1565,6 +1582,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setPatientProfiles(prev => ({ ...prev, [newUser.name]: newProfile }));
       savePatientProfile(newUser.name, newProfile).catch(e => console.warn('Offline: patient profile not synced:', e));
     }
+    return { success: true };
   };
 
   const requestAccess = async (permission: 'read' | 'write') => {
@@ -2622,7 +2640,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       fetchConsentAuditLogs,
       signConsent,
       verifyConsent,
-      revokeConsent
+      revokeConsent,
+      groqApiKey,
+      setGroqApiKey
     }}>
       {children}
     </AppContext.Provider>
